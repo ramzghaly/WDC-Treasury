@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function authDoc() { return get(/databases/$(database)/documents/cfg/auth).data; }
+    function me() { return get(/databases/$(database)/documents/members/$(request.auth.uid)).data; }
+    function mail(u, g) { return 'u' + u + '.g' + string(g) + '@wdc-treasury.app'; }
+    function member() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && request.auth.token.email == mail(me().u, me().gen)
+        && me().u in authDoc().users
+        && authDoc().users[me().u].get('gen', 0) == me().gen;
+    }
+    function admin() {
+      return member() && (me().u == '238' || authDoc().users[me().u].get('perms', {}).get('admin', false) == true);
+    }
+
+    // users list: readable for the sign-in screen, changed by an admin only
+    match /cfg/auth {
+      allow read: if true;
+      allow create: if request.auth != null && !exists(/databases/$(database)/documents/cfg/auth);
+      allow update: if admin();
+      allow delete: if false;
+    }
+    // the member gate: written once with the first owner, never readable
+    match /gate/{id} {
+      allow read: if false;
+      allow create: if request.auth != null && !exists(/databases/$(database)/documents/cfg/auth);
+      allow update, delete: if false;
+    }
+    // joining needs the token only someone who opened the data key can make
+    match /members/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.t == getAfter(/databases/$(database)/documents/gate/k).data.t
+        && request.auth.token.email == mail(request.resource.data.u, request.resource.data.gen)
+        && request.resource.data.u in getAfter(/databases/$(database)/documents/cfg/auth).data.users
+        && getAfter(/databases/$(database)/documents/cfg/auth).data.users[request.resource.data.u].get('gen', 0) == request.resource.data.gen;
+      allow update, delete: if false;
+    }
+    // each user's own wrapped key (after changing his password)
+    match /pw/{u} {
+      allow read: if true;
+      allow write: if admin() || (member() && me().u == u);
+    }
+    match /cfg/{id} {
+      allow read, write: if member() && id != 'auth';
+    }
+    // the encrypted data, per company
+    match /{coll}/{id} {
+      allow read, write: if member()
+        && coll.matches('^([a-z0-9]+__)?(entries|cashin|safe|codes|lists|log)$|^(files|fchunks|backups|bchunks)$');
+    }
+  }
+}
