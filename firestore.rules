@@ -11,6 +11,13 @@ service cloud.firestore {
         && me().u in authDoc().users
         && authDoc().users[me().u].get('gen', 0) == me().gen;
     }
+    // the owner's recovery e-mail account (forgot password)
+    function recDoc() { return get(/databases/$(database)/documents/rec/owner).data; }
+    function recov() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/rec/owner)
+        && request.auth.token.email == recDoc().email;
+    }
     function admin() {
       return member() && (me().u == '238' || authDoc().users[me().u].get('perms', {}).get('admin', false) == true);
     }
@@ -19,8 +26,15 @@ service cloud.firestore {
     match /cfg/auth {
       allow read: if true;
       allow create: if request.auth != null && !exists(/databases/$(database)/documents/cfg/auth);
-      allow update: if admin();
+      allow update: if admin()
+        || (recov()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['users'])
+            && request.resource.data.users.diff(resource.data.users).affectedKeys().hasOnly([recDoc().u]));
       allow delete: if false;
+    }
+    match /rec/owner {
+      allow read: if admin() || recov();
+      allow write: if admin();
     }
     // the member gate: written once with the first owner, never readable
     match /gate/{id} {
@@ -41,7 +55,7 @@ service cloud.firestore {
     // each user's own wrapped key (after changing his password)
     match /pw/{u} {
       allow read: if true;
-      allow write: if admin() || (member() && me().u == u);
+      allow write: if admin() || (member() && me().u == u) || (recov() && recDoc().u == u);
     }
     match /cfg/{id} {
       allow read, write: if member() && id != 'auth';

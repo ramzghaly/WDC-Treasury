@@ -6,7 +6,7 @@
 <style>html,body{margin:0}</style>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, signOut, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, signOut, setPersistence, browserLocalPersistence, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 const cfg = {"apiKey": "AIzaSyBo0LVMAQ4P0CLYxL-og1vloiWVrVKM-PA", "authDomain": "wdc-treasury.firebaseapp.com", "projectId": "wdc-treasury", "storageBucket": "wdc-treasury.firebasestorage.app", "messagingSenderId": "906982174586", "appId": "1:906982174586:web:eab77f92f231ccb46970c3"};
 (async () => {
@@ -19,8 +19,10 @@ const cfg = {"apiKey": "AIzaSyBo0LVMAQ4P0CLYxL-og1vloiWVrVKM-PA", "authDomain": 
     let db;
     try { db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()}), experimentalForceLongPolling: true, ignoreUndefinedProperties: true}, dbId); }
     catch (e) { try { db = initializeFirestore(app, {ignoreUndefinedProperties: true}, dbId); } catch (e2) { db = getFirestore(app, dbId); } }
-    const auth = getAuth(app); try { await setPersistence(auth, browserLocalPersistence); } catch {}
-    window.FB = {app, db, auth, dbId, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, signOut, doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch};
+    const auth = getAuth(app); auth.languageCode = "ar";
+    const createSecondary = async (email, pw) => { const a2 = getAuth(initializeApp(cfg, "rec" + Date.now())); await createUserWithEmailAndPassword(a2, email, pw); try { await signOut(a2); } catch {} };
+    try { await setPersistence(auth, browserLocalPersistence); } catch {}
+    window.FB = {app, db, auth, dbId, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, signOut, sendReset: e => sendPasswordResetEmail(auth, e), createSecondary, doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch};
   } catch (e) { window.FB_ERR = e; console.error(e); }
 })();
 </script>
@@ -916,13 +918,14 @@ function renderLogin(msg=""){
     <div class="err" id="le">${esc(msg)}</div>
     <button class="btn primary" type="submit" id="lbtn" ${S.ready ? "" : "disabled"}>${setup ? "حفظ الباسورد والدخول" : S.needNewPw ? "حفظ الباسورد الجديد وتشفير السيستم" : "دخول"}</button>
     ${setup ? "" : `<button class="linkbtn" type="button" id="lchpw">🔑 تغيير الباسورد</button>`}
-    ${setup ? `<button class="btn" type="button" id="lmig">📥 نقل البيانات من نسخة Claude</button>` : ""}
+    ${setup ? `<button class="btn" type="button" id="lmig">📥 نقل البيانات من نسخة Claude</button>` : `<button class="linkbtn" type="button" id="lforgot">نسيت الباسورد؟</button>`}
     <button class="btn instbtn" type="button" hidden>⬇ تثبيت البرنامج على الجهاز</button>
     <p class="lockline">🔒 البيانات متشفرة AES-256 — الباسورد هو اللي بيفتحها، ومحدش يقدر يقراها من غيره.</p>
     ${S.dbMissing ? `<p>مقدرتش أوصل للسيرفر — اتأكد من الإنترنت واعمل Refresh.</p>` : (S.ready ? "" : `<p>جاري التحميل…</p>`)}
   </form></div>`;
   if ($("#lchpw")) $("#lchpw").onclick = () => openPwChange($("#lu").value.trim());
   if ($("#lmig")) $("#lmig").onclick = openMigrate;
+  if ($("#lforgot")) $("#lforgot").onclick = openForgot;
   { const lu = $("#lu"), lp = $("#lp"); try { (lu && !lu.value ? lu : lp) && (lu && !lu.value ? lu : lp).focus({preventScroll:true}); } catch {} }
   // "تذكّرني": fill the saved user and password on this device
   if ($("#lrem") && !S.needNewPw) loadCreds().then(c => { if (!c || !$("#lrem")) return; $("#lrem").checked = true; if (!$("#lp").value) { $("#lu").value = c.u; $("#lp").value = c.p; const b = $("#lbtn"); if (b) b.focus({preventScroll:true}); } });
@@ -3846,7 +3849,7 @@ async function driveBackupClaude(auto){
   if (S.bkv) renderBackup();
 }
 // due day: today once it is 11 PM, otherwise yesterday (so a missed night is caught up on the next open)
-function dueDay(){ const n = new Date(); if (n.getHours() >= 23) return localDay(n.toISOString()); const y = new Date(n); y.setDate(n.getDate()-1); return localDay(y.toISOString()); }
+function dueDay(){ const n = new Date(); if (n.getHours() >= 22) return localDay(n.toISOString()); const y = new Date(n); y.setDate(n.getDate()-1); return localDay(y.toISOString()); }
 async function checkAutoBackup(){
   if (!S.autoTimer && S.user) S.autoTimer = setInterval(checkAutoBackup, 60000);
   if (!S.user || !CK.key || !isAdmin() || S.sealing || S.driveBusy) return;
@@ -3931,12 +3934,12 @@ function renderBackup(){
         <p class="muted small">⚠ لو كل الباسوردات اتنست، البيانات مش هتتفتح تاني — حتى من النسخ الاحتياطية.</p>
       </div>
       <div class="card bkcard"><h3>☁ نسخة يومية على السيرفر</h3>
-        <p>${auto ? `<b class="okc">شغالة</b> كل يوم الساعة 11 مساءً` : `<b class="warn">متوقفة</b>`}</p>
+        <p>${auto ? `<b class="okc">شغالة</b> كل يوم الساعة 10 مساءً` : `<b class="warn">متوقفة</b>`}</p>
         <p>آخر نسخة: ${c.lastDriveAt ? `<b class="num">${esc(stamp(c.lastDriveAt))}</b>` : "—"}</p>
         ${c.lastDriveErr ? `<p class="warn">آخر محاولة ما نجحتش: ${esc(c.lastDriveErr)}</p>` : ""}
-        <p class="muted">النسخة بتتحفظ متشفرة على السيرفر (آخر 30 نسخة)، وبتتعمل من السيستم وهو مفتوح عند أدمن الساعة 11 بالليل؛ ولو كان مقفول، أول ما يتفتح بعدها.</p>
+        <p class="muted">النسخة بتتحفظ متشفرة على السيرفر (آخر 30 نسخة)، وبتتعمل من السيستم وهو مفتوح عند أدمن الساعة 10 بالليل؛ ولو كان مقفول، أول ما يتفتح بعدها.</p>
         <div class="bkbtns"><button class="btn primary" type="button" id="bkdrive">نسخة على السيرفر دلوقتي</button>
-        <label class="ck"><input type="checkbox" id="bkauto" ${auto?"checked":""}> نسخة يومية أوتوماتيك 11 مساءً</label></div>
+        <label class="ck"><input type="checkbox" id="bkauto" ${auto?"checked":""}> نسخة يومية أوتوماتيك 10 مساءً</label></div>
         <div id="bklist"></div>
       </div>
       <div class="card bkcard"><h3>⬇ نسخة على الجهاز</h3>
@@ -3944,6 +3947,7 @@ function renderBackup(){
         <p>آخر تنزيل: ${c.lastDownloadAt ? `<b class="num">${esc(stamp(c.lastDownloadAt))}</b>` : "—"}</p>
         <button class="btn" type="button" id="bkdl">تنزيل نسخة احتياطية</button>
       </div>
+      ${fbCards()}
       ${isAdmin() ? `<div class="card bkcard"><h3>🏢 الشركات</h3>
         <p class="muted">كل شركة ليها قيودها وCash In والخزنة والـ Coding والسجل لوحدها. المستخدمين والباسوردات واحدة، وتختار لكل User شركاته من شاشة Users. النسخة الاحتياطية بتاخد كل الشركات.</p>
         <ul class="colist">${allCos().map(c => `<li><b>${esc(c.name)}</b>${c.id===S.co ? '<span class="autotag">مفتوحة دلوقتي</span>' : ""}<button class="btn sm" type="button" data-coe="${esc(c.id)}">Edit</button></li>`).join("")}</ul>
@@ -3964,7 +3968,7 @@ function renderBackup(){
   $("#bkdl").onclick = downloadBackup;
   $("#bkrs").onclick = () => $("#bkrsf").click();
   $("#bkrsf").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) restoreBackup(f); };
-  paintBkList();
+  paintBkList(); bindFbCards();
   if ($("#co_add")) $("#co_add").onclick = addCompany;
   el.querySelectorAll("[data-coe]").forEach(b => b.onclick = () => editCompany(b.dataset.coe));
 }
@@ -4367,6 +4371,152 @@ document.addEventListener("click", async e => {
 let instQ = false; new MutationObserver(() => { if (instQ) return; instQ = true; requestAnimationFrame(() => { instQ = false; paintInstall(); }); }).observe(document.documentElement, {childList:true, subtree:true});
 const driveBackup = serverBackup;
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+
+/* ---- forgot password: a link to the owner's recovery e-mail lets him set a new one ---- */
+const REC_PATH = "rec/owner";
+const okMail = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+async function recSave(email){
+  email = email.trim().toLowerCase();
+  if (!okMail(email)) throw {msg:"اكتب إيميل صحيح."};
+  if (!CK.raw || !isAdmin()) throw {msg:"لازم تكون أدمن."};
+  try { await window.FB.createSecondary(email, b64e(crypto.getRandomValues(new Uint8Array(18))) + "aA1"); }
+  catch(e){ if (!/email-already-in-use/.test((e && e.code) || "")) throw {msg:"مقدرتش أسجّل الإيميل (" + ((e && e.code) || "") + ")."}; }
+  const s = b64e(crypto.getRandomValues(new Uint8Array(24)));
+  await S.base.doc(REC_PATH).set({email, u:S.user, s, wk:await wrapKey(CK.raw, s), at:new Date().toISOString(), by:S.user});
+  logAct("تسجيل إيميل استرجاع الباسورد", "User " + S.user, email);
+}
+async function recLoad(){ try { const d = await S.base.doc(REC_PATH).get(); return d.exists ? d.data() : null; } catch { return null; } }
+async function recRecover(email, np){
+  const F = window.FB; email = email.trim().toLowerCase();
+  if (np.length < PW_MIN) throw {msg:`الباسورد ${PW_MIN} حروف أو أرقام على الأقل.`};
+  try { await F.signInWithEmailAndPassword(F.auth, email, np); }
+  catch(e){ throw {msg:/too-many-requests/.test(e.code||"") ? "محاولات كتير — استنى شوية." : "الإيميل أو الباسورد الجديد غلط — اعمل الباسورد الجديد من اللينك اللي وصلك الأول، واكتبه هنا زي ما هو."}; }
+  let r;
+  try { const rs = await F.getDoc(F.doc(F.db, "rec", "owner")); r = rs.exists() ? rs.data() : null; } catch {}
+  if (!r || r.email !== email) { await F.signOut(F.auth); throw {msg:"الإيميل ده مش متسجل كإيميل استرجاع."}; }
+  let raw; try { raw = await unwrapKey(r.wk, r.s); } catch { await F.signOut(F.auth); throw {msg:"مفتاح الاسترجاع بايظ — سجّل الإيميل تاني من Backup."}; }
+  const au = (await F.getDoc(F.doc(F.db, "cfg", "auth"))).data(), u = r.u, rec = au.users[u] || {};
+  const next = {...au, users:{...au.users, [u]:{...rec, wk:await wrapKey(raw, np), gen:(Number(rec.gen) || 0) + 1, pwAt:new Date().toISOString(), pwBy:"email"}}};
+  try { await F.setDoc(F.doc(F.db, "cfg", "auth"), next); } catch(e){ await F.signOut(F.auth); throw {msg:"السيرفر رفض تغيير الباسورد (" + fbErr(e).code + ") — اتأكد إن قواعد الأمان الجديدة اتنشرت."}; }
+  try { await F.deleteDoc(F.doc(F.db, "pw", u)); } catch {}
+  await F.signOut(F.auth);
+  S.auth = next;
+  await fbEnsure(u, np, raw);
+  await useKey(raw); S.user = u; S.needNewPw = null; rememberUser(u);
+  startStreams(); logAct("استرجاع الباسورد بالإيميل", "User " + u, email); render();
+  toast("اتغيّر الباسورد ✓ — ادخل بيه من هنا ورايح.");
+}
+function openForgot(){
+  const L = document.createElement("div"); L.id = "fpdlg"; document.body.appendChild(L);
+  L.innerHTML = `<div class="scrim"></div><div class="modal"><div class="box pwbox" role="dialog" aria-modal="true">
+    <h3>🔑 نسيت الباسورد</h3>
+    <p>الباسورد مش متخزن في أي مكان علشان التشفير، فمحدش يقدر يبعته. هيوصلك لينك على إيميل الاسترجاع تعمل منه باسورد جديد.</p>
+    <b>1) ابعت اللينك</b>
+    <div class="coadd"><input class="inp ltr" id="fp_e" type="email" placeholder="إيميل الاسترجاع"><button class="btn primary" type="button" id="fp_send">ابعت اللينك</button></div>
+    <p class="muted small" id="fp_sent"></p>
+    <b>2) بعد ما تعمل الباسورد الجديد من اللينك، اكتبه هنا</b>
+    <div class="fld"><label for="fp_p">الباسورد الجديد (${PW_MIN} حروف/أرقام على الأقل)</label><input class="inp ltr" id="fp_p" type="password" autocomplete="new-password"></div>
+    <div class="err" id="fp_err"></div>
+    <div class="row"><button class="btn primary" type="button" id="fp_go">ادخل بالباسورد الجديد</button><button class="btn" type="button" id="fp_x">إغلاق</button></div>
+  </div></div>`;
+  const err = m => $("#fp_err").textContent = m;
+  $("#fp_x").onclick = () => L.remove();
+  $("#fp_send").onclick = async () => {
+    const e = $("#fp_e").value.trim().toLowerCase(); if (!okMail(e)) return err("اكتب إيميل صحيح.");
+    $("#fp_send").disabled = true; err("");
+    try { await window.FB.sendReset(e); $("#fp_sent").textContent = "✓ لو الإيميل ده متسجل، هيوصلك لينك خلال دقيقة (بص في الـ Spam كمان)."; }
+    catch(x){ err(/too-many-requests/.test((x && x.code) || "") ? "محاولات كتير — استنى شوية." : "مقدرتش أبعت اللينك (" + ((x && x.code) || "") + ")."); }
+    $("#fp_send").disabled = false;
+  };
+  $("#fp_go").onclick = async () => {
+    const e = $("#fp_e").value.trim(), p = $("#fp_p").value; if (!okMail(e) || !p) return err("اكتب الإيميل والباسورد الجديد.");
+    const b = $("#fp_go"); b.disabled = true; b.textContent = "لحظة…"; err("");
+    try { await recRecover(e, p); L.remove(); }
+    catch(x){ err((x && x.msg) || "حصلت مشكلة — جرّب تاني."); b.disabled = false; b.textContent = "ادخل بالباسورد الجديد"; }
+  };
+  $("#fp_e").focus();
+}
+
+/* ---- nightly copy into a folder on this computer (Chrome / Edge) at 10 PM ---- */
+const FS_HOUR = 22;
+function idbK(op, key, val){
+  return new Promise(res => {
+    try {
+      const rq = indexedDB.open("wdct", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("k");
+      rq.onerror = () => res(null);
+      rq.onsuccess = () => { try { const tx = rq.result.transaction("k", op === "get" ? "readonly" : "readwrite"), st = tx.objectStore("k");
+        const r = op === "get" ? st.get(key) : op === "del" ? st.delete(key) : st.put(val, key);
+        r.onsuccess = () => res(op === "get" ? r.result : true); r.onerror = () => res(null); } catch { res(null); } };
+    } catch { res(null); }
+  });
+}
+const fsOk = () => typeof window.showDirectoryPicker === "function";
+const fsLast = () => { try { return localStorage.getItem("wdct-fs-last") || ""; } catch { return ""; } };
+const fsDue = () => { const n = new Date(); if (n.getHours() >= FS_HOUR) return localDay(n.toISOString()); const y = new Date(n); y.setDate(n.getDate() - 1); return localDay(y.toISOString()); };
+async function fsPick(){
+  if (!fsOk()) return toast("الخاصية دي شغالة على Chrome أو Edge على الكمبيوتر بس.");
+  try { const h = await window.showDirectoryPicker({id:"wdct-backup", mode:"readwrite"}); await idbK("put", "fsdir", h); S.fsName = h.name; toast("اتحفظ الفولدر: " + h.name); await fsWrite(true); }
+  catch(e){ if (e && e.name !== "AbortError") toast("مقدرتش أختار الفولدر."); }
+  if (S.bkv) renderBackup();
+}
+async function fsWrite(gesture){
+  const h = await idbK("get", "fsdir"); if (!h) return {code:"nofolder"};
+  S.fsName = h.name;
+  let p = "denied"; try { p = await h.queryPermission({mode:"readwrite"}); if (p !== "granted" && gesture) p = await h.requestPermission({mode:"readwrite"}); } catch {}
+  if (p !== "granted") return {code:"perm"};
+  if (S.fsBusy) return {code:"busy"}; S.fsBusy = true;
+  try {
+    const b = await buildBackup(), day = localDay(new Date().toISOString()), name = `WDC-Treasury-backup-${day}.json`;
+    const fh = await h.getFileHandle(name, {create:true}), w = await fh.createWritable(); await w.write(b.text); await w.close();
+    try { localStorage.setItem("wdct-fs-last", day); localStorage.setItem("wdct-fs-at", new Date().toISOString()); } catch {}
+    logAct("نسخة على الجهاز", name, countsTxt(b.counts));
+    const ban = $("#fsban"); if (ban) ban.remove();
+    return {ok:true, name};
+  } catch(e){ return {code:"error", e}; }
+  finally { S.fsBusy = false; if (S.bkv) renderBackup(); }
+}
+function fsBanner(){
+  if ($("#fsban")) return;
+  const d = document.createElement("div"); d.id = "fsban"; d.className = "impbar";
+  d.innerHTML = `<b>💾 نسخة الليلة على الجهاز</b><span>محتاج إذنك علشان أحفظها في فولدر النسخ</span><button type="button" class="pbtn gold" id="fsallow">اسمح واحفظ</button><button type="button" class="pbtn" id="fslater">بعدين</button>`;
+  document.body.appendChild(d);
+  $("#fsallow").onclick = async () => { const r = await fsWrite(true); if (r.ok) toast("اتحفظت ✓ " + r.name); else if (r.code === "perm") toast("لازم توافق على الإذن علشان النسخة تتحفظ."); };
+  $("#fslater").onclick = () => d.remove();
+}
+async function fsTick(){
+  if (!S.user || !CK.key || !fsOk() || S.fsBusy) return;
+  if (fsLast() >= fsDue()) return;
+  const h = await idbK("get", "fsdir"); if (!h) return;
+  const r = await fsWrite(false);
+  if (r.code === "perm") fsBanner();
+}
+setInterval(fsTick, 60000);
+function fbCards(){
+  if (!isAdmin()) return "";
+  const at = (() => { try { return localStorage.getItem("wdct-fs-at") || ""; } catch { return ""; } })();
+  return `<div class="card bkcard"><h3>💾 نسخة ليلية على الجهاز ده — 10 مساءً</h3>
+      <p class="muted">كل يوم الساعة 10 بالليل السيستم بيحفظ نسخة كاملة متشفرة في الفولدر اللي تختاره على الكمبيوتر ده، طالما السيستم مفتوح وانت داخل. لو كان مقفول، بتتحفظ أول ما تدخل بعدها. (Chrome أو Edge على الكمبيوتر)</p>
+      <p>الفولدر: ${S.fsName ? `<b>${esc(S.fsName)}</b>` : '<span class="warn">لسه ما اتختارش</span>'} · آخر نسخة: ${at ? `<b class="num">${esc(stamp(at))}</b>` : "—"}</p>
+      <div class="bkbtns"><button class="btn" type="button" id="fspick">${S.fsName ? "غيّر الفولدر" : "اختار الفولدر"}</button>${S.fsName ? `<button class="btn primary" type="button" id="fsnow">احفظ نسخة دلوقتي</button>` : ""}</div>
+    </div>
+    <div class="card bkcard"><h3>📧 إيميل استرجاع الباسورد</h3>
+      <p class="muted">لو نسيت باسوردك، زرار «نسيت الباسورد؟» في شاشة الدخول بيبعت لينك على الإيميل ده تعمل منه باسورد جديد. الإيميل ده بيبقى لـ User ${esc(S.user)}.</p>
+      <p id="recnow" class="muted">…</p>
+      <div class="coadd"><input class="inp ltr" id="rec_e" type="email" placeholder="name@example.com"><button class="btn primary" type="button" id="rec_save">حفظ الإيميل</button></div>
+      <span class="err" id="rec_err"></span>
+    </div>`;
+}
+function bindFbCards(){
+  if ($("#fspick")) $("#fspick").onclick = fsPick;
+  if ($("#fsnow")) $("#fsnow").onclick = async () => { const r = await fsWrite(true); toast(r.ok ? "اتحفظت ✓ " + r.name : r.code === "perm" ? "لازم توافق على الإذن." : "مقدرتش أحفظ النسخة."); };
+  if (!S.fsName && fsOk()) idbK("get", "fsdir").then(h => { if (h && !S.fsName) { S.fsName = h.name; if (S.bkv) renderBackup(); } });
+  if ($("#rec_save")) {
+    recLoad().then(r => { const el = $("#recnow"); if (!el) return; el.textContent = r ? `الإيميل المسجل: ${r.email} (User ${r.u})` : "لسه مفيش إيميل استرجاع."; if (r && !$("#rec_e").value) $("#rec_e").value = r.email; });
+    $("#rec_save").onclick = async () => { const b = $("#rec_save"); b.disabled = true; $("#rec_err").textContent = "";
+      try { await recSave($("#rec_e").value); toast("اتحفظ إيميل الاسترجاع ✓"); renderBackup(); } catch(x){ $("#rec_err").textContent = (x && x.msg) || "مقدرتش أحفظ."; b.disabled = false; } };
+  }
+}
 
 /* ---------- boot ---------- */
 renderLogin();
