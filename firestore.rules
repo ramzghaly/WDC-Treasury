@@ -4,12 +4,17 @@ service cloud.firestore {
     function authDoc() { return get(/databases/$(database)/documents/cfg/auth).data; }
     function me() { return get(/databases/$(database)/documents/members/$(request.auth.uid)).data; }
     function mail(u, g) { return 'u' + u + '.g' + string(g) + '@wdc-treasury.app'; }
+    function kmail(u, g) { return 'k' + u + '.g' + string(g) + '@wdc-treasury.app'; }
+    // signed in with the password account, or with the encryption-key account
+    function okAs(m, au) {
+      return m.u in au.users
+        && ((m.get('k', false) == false && request.auth.token.email == mail(m.u, m.gen) && au.users[m.u].get('gen', 0) == m.gen)
+         || (m.get('k', false) == true && request.auth.token.email == kmail(m.u, m.gen) && au.users[m.u].get('kgen', 0) == m.gen));
+    }
     function member() {
       return request.auth != null
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        && request.auth.token.email == mail(me().u, me().gen)
-        && me().u in authDoc().users
-        && authDoc().users[me().u].get('gen', 0) == me().gen;
+        && okAs(me(), authDoc());
     }
     // the owner's recovery e-mail account (forgot password)
     function recDoc() { return get(/databases/$(database)/documents/rec/owner).data; }
@@ -47,10 +52,13 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == uid;
       allow create: if request.auth != null && request.auth.uid == uid
         && request.resource.data.t == getAfter(/databases/$(database)/documents/gate/k).data.t
-        && request.auth.token.email == mail(request.resource.data.u, request.resource.data.gen)
-        && request.resource.data.u in getAfter(/databases/$(database)/documents/cfg/auth).data.users
-        && getAfter(/databases/$(database)/documents/cfg/auth).data.users[request.resource.data.u].get('gen', 0) == request.resource.data.gen;
+        && okAs(request.resource.data, getAfter(/databases/$(database)/documents/cfg/auth).data);
       allow update, delete: if false;
+    }
+    // the encryption key's wrapped copy of the data key
+    match /kc/{u} {
+      allow read: if true;
+      allow write: if admin() && me().u == u;
     }
     // each user's own wrapped key (after changing his password)
     match /pw/{u} {

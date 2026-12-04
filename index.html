@@ -918,7 +918,7 @@ function renderLogin(msg=""){
     <div class="err" id="le">${esc(msg)}</div>
     <button class="btn primary" type="submit" id="lbtn" ${S.ready ? "" : "disabled"}>${setup ? "حفظ الباسورد والدخول" : S.needNewPw ? "حفظ الباسورد الجديد وتشفير السيستم" : "دخول"}</button>
     ${setup ? "" : `<button class="linkbtn" type="button" id="lchpw">🔑 تغيير الباسورد</button>`}
-    ${setup ? `<button class="btn" type="button" id="lmig">📥 نقل البيانات من نسخة Claude</button>` : `<button class="linkbtn" type="button" id="lforgot">نسيت الباسورد؟</button>`}
+    ${setup ? `<button class="btn" type="button" id="lmig">📥 نقل البيانات من نسخة Claude</button>` : `<button class="linkbtn" type="button" id="lforgot">نسيت الباسورد؟</button><button class="btn" type="button" id="lkey">🗝 دخول بمفتاح التشفير</button>`}
     <button class="btn instbtn" type="button" hidden>⬇ تثبيت البرنامج على الجهاز</button>
     <p class="lockline">🔒 البيانات متشفرة AES-256 — الباسورد هو اللي بيفتحها، ومحدش يقدر يقراها من غيره.</p>
     ${S.dbMissing ? `<p>مقدرتش أوصل للسيرفر — اتأكد من الإنترنت واعمل Refresh.</p>` : (S.ready ? "" : `<p>جاري التحميل…</p>`)}
@@ -926,6 +926,7 @@ function renderLogin(msg=""){
   if ($("#lchpw")) $("#lchpw").onclick = () => openPwChange($("#lu").value.trim());
   if ($("#lmig")) $("#lmig").onclick = openMigrate;
   if ($("#lforgot")) $("#lforgot").onclick = openForgot;
+  if ($("#lkey")) $("#lkey").onclick = openKeyLogin;
   { const lu = $("#lu"), lp = $("#lp"); try { (lu && !lu.value ? lu : lp) && (lu && !lu.value ? lu : lp).focus({preventScroll:true}); } catch {} }
   // "تذكّرني": fill the saved user and password on this device
   if ($("#lrem") && !S.needNewPw) loadCreds().then(c => { if (!c || !$("#lrem")) return; $("#lrem").checked = true; if (!$("#lp").value) { $("#lu").value = c.u; $("#lp").value = c.p; const b = $("#lbtn"); if (b) b.focus({preventScroll:true}); } });
@@ -3947,6 +3948,7 @@ function renderBackup(){
         <p>آخر تنزيل: ${c.lastDownloadAt ? `<b class="num">${esc(stamp(c.lastDownloadAt))}</b>` : "—"}</p>
         <button class="btn" type="button" id="bkdl">تنزيل نسخة احتياطية</button>
       </div>
+      ${kcCard()}
       ${fbCards()}
       ${isAdmin() ? `<div class="card bkcard"><h3>🏢 الشركات</h3>
         <p class="muted">كل شركة ليها قيودها وCash In والخزنة والـ Coding والسجل لوحدها. المستخدمين والباسوردات واحدة، وتختار لكل User شركاته من شاشة Users. النسخة الاحتياطية بتاخد كل الشركات.</p>
@@ -3968,7 +3970,7 @@ function renderBackup(){
   $("#bkdl").onclick = downloadBackup;
   $("#bkrs").onclick = () => $("#bkrsf").click();
   $("#bkrsf").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) restoreBackup(f); };
-  paintBkList(); bindFbCards();
+  paintBkList(); bindFbCards(); bindKcCard();
   if ($("#co_add")) $("#co_add").onclick = addCompany;
   el.querySelectorAll("[data-coe]").forEach(b => b.onclick = () => editCompany(b.dataset.coe));
 }
@@ -4153,10 +4155,10 @@ function fbColRef(name){
 const fbStore = {doc:fbDocRef, collection:fbColRef};
 
 /* ---- sign-in: every user has a server account whose password is derived from his own password ---- */
-const fbMail = (u, gen) => `u${String(u).toLowerCase().replace(/[^a-z0-9]/g, "_")}.g${Number(gen)||0}@${FB_DOMAIN}`;
-async function fbPass(u, pw, gen){
+const fbMail = (u, gen, k) => `${k ? "k" : "u"}${String(u).toLowerCase().replace(/[^a-z0-9]/g, "_")}.g${Number(gen)||0}@${FB_DOMAIN}`;
+async function fbPass(u, pw, gen, k){
   const base = await crypto.subtle.importKey("raw", te.encode(pw), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({name:"PBKDF2", salt:te.encode(`wdct-fb|${u}|${Number(gen)||0}`), iterations:100000, hash:"SHA-256"}, base, 256);
+  const bits = await crypto.subtle.deriveBits({name:"PBKDF2", salt:te.encode(`wdct-fb|${k ? "k|" : ""}${u}|${Number(gen)||0}`), iterations:100000, hash:"SHA-256"}, base, 256);
   return b64e(bits);
 }
 // proof that this browser opened the data key: only someone holding it can join
@@ -4173,8 +4175,8 @@ function fbAuthMsg(e){
   if (/email-already-in-use/.test(c)) return "الباسورد بتاعك اتغير من مكان تاني — اطلب من الأدمن يكتبلك باسورد جديد من شاشة Users.";
   return "مقدرتش أدخل على السيرفر (" + c + ").";
 }
-async function fbAccount(u, pw, gen){
-  const F = window.FB, email = fbMail(u, gen), pass = await fbPass(u, pw, gen);
+async function fbAccount(u, pw, gen, k){
+  const F = window.FB, email = fbMail(u, gen, k), pass = await fbPass(u, pw, gen, k);
   if (F.auth.currentUser && F.auth.currentUser.email === email) return F.auth.currentUser;
   try { return (await F.signInWithEmailAndPassword(F.auth, email, pass)).user; }
   catch(e){
@@ -4516,6 +4518,104 @@ function bindFbCards(){
     $("#rec_save").onclick = async () => { const b = $("#rec_save"); b.disabled = true; $("#rec_err").textContent = "";
       try { await recSave($("#rec_e").value); toast("اتحفظ إيميل الاسترجاع ✓"); renderBackup(); } catch(x){ $("#rec_err").textContent = (x && x.msg) || "مقدرتش أحفظ."; b.disabled = false; } };
   }
+}
+
+
+/* ---- encryption key (recovery code): a second way in for its owner, printed and kept safe ---- */
+const KC_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const kcNorm = c => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function kcNew(){ const b = crypto.getRandomValues(new Uint8Array(25)); let s = ""; for (const x of b) s += KC_ALPHA[x % 32]; return s.match(/.{5}/g).join("-"); }
+const userKgen = u => Number(((((S.auth || {}).users || {})[u]) || {}).kgen) || 0;
+async function kcMake(){
+  if (!CK.raw || !isAdmin()) throw {msg:"لازم تكون أدمن."};
+  const code = kcNew(), u = S.user, users = {...((S.auth || {}).users || {})};
+  const kgen = userKgen(u) + 1;
+  await S.base.doc("kc/" + u).set({wk:await wrapKey(CK.raw, kcNorm(code)), kgen, at:new Date().toISOString(), by:u});
+  users[u] = {...users[u], kgen}; await saveUsers(users);
+  try { await window.FB.createSecondary(fbMail(u, kgen, true), await fbPass(u, kcNorm(code), kgen, true)); } catch {}
+  logAct("مفتاح تشفير جديد", "User " + u, "");
+  return code;
+}
+async function kcLogin(u, code){
+  const F = window.FB, c = kcNorm(code);
+  if (c.length < 20) throw {msg:"اكتب مفتاح التشفير كامل (25 حرف/رقم)."};
+  let rec = null; try { const s = await S.base.doc("kc/" + u).get(); rec = s.exists ? s.data() : null; } catch {}
+  if (!rec) throw {msg:"الـ User ده معملش مفتاح تشفير."};
+  let raw; try { raw = await unwrapKey(rec.wk, c); } catch { throw {msg:"مفتاح التشفير غلط."}; }
+  const kgen = Number(rec.kgen) || 0;
+  if (kgen !== userKgen(u)) throw {msg:"المفتاح ده قديم — فيه مفتاح أحدث اتعمل بعده."};
+  const user = await fbAccount(u, c, kgen, true);
+  const mref = F.doc(F.db, "members", user.uid);
+  let ok = false; try { const s = await F.getDoc(mref); ok = s.exists(); } catch {}
+  if (!ok) { try { await F.setDoc(mref, {u:String(u), gen:kgen, k:true, t:await gateTok(raw), at:new Date().toISOString()}); }
+    catch(e){ throw {msg:"السيرفر رفض الدخول (" + fbErr(e).code + ") — اتأكد إن قواعد الأمان الجديدة اتنشرت."}; } }
+  await useKey(raw); S.user = u; S.needNewPw = null; S.keyLogin = true; rememberUser(u);
+  startStreams(); logAct("دخول بمفتاح التشفير", "User " + u, ""); render();
+  setTimeout(kcNewPw, 400);
+}
+// after a key sign-in: offer a new password (the old one is forgotten)
+function kcNewPw(){
+  const L = document.createElement("div"); L.id = "kcpw"; document.body.appendChild(L);
+  L.innerHTML = `<div class="scrim"></div><div class="modal"><form class="box pwbox" id="kcpf" novalidate>
+    <h3>🔑 دخلت بمفتاح التشفير</h3><p>لو نسيت الباسورد، اعمل واحد جديد دلوقتي. لو فاكره دوس «بعدين».</p>
+    <div class="fld"><label for="kp_n">باسورد جديد (${PW_MIN} حروف/أرقام على الأقل)</label><input class="inp ltr" id="kp_n" type="password" autocomplete="new-password"></div>
+    <div class="fld"><label for="kp_n2">تأكيد الباسورد الجديد</label><input class="inp ltr" id="kp_n2" type="password" autocomplete="new-password"></div>
+    <div class="err" id="kp_e"></div>
+    <div class="row"><button class="btn primary" type="submit">حفظ الباسورد الجديد</button><button class="btn" type="button" id="kp_x">بعدين</button></div></form></div>`;
+  $("#kp_x").onclick = () => L.remove();
+  $("#kcpf").addEventListener("submit", async e => {
+    e.preventDefault(); const n = $("#kp_n").value, err = m => $("#kp_e").textContent = m;
+    if (n.length < PW_MIN) return err(`الباسورد ${PW_MIN} حروف أو أرقام على الأقل.`);
+    if (n !== $("#kp_n2").value) return err("الباسورد والتأكيد مش متطابقين.");
+    const u = S.user, users = {...S.auth.users};
+    users[u] = {...users[u], wk:await wrapKey(CK.raw, n), gen:(Number(users[u].gen) || 0) + 1, pwAt:new Date().toISOString(), pwBy:"key"};
+    try { await saveUsers(users); try { await S.raw.doc("pw/" + u).delete(); } catch {} }
+    catch(x){ return err("مقدرتش أحفظ الباسورد (" + ((x && x.code) || "") + ")."); }
+    L.remove(); logAct("باسورد جديد بعد الدخول بالمفتاح", "User " + u, ""); toast("اتحفظ الباسورد الجديد ✓ — ادخل بيه المرة الجاية.");
+  });
+  $("#kp_n").focus();
+}
+function openKeyLogin(){
+  const L = document.createElement("div"); L.id = "kcdlg"; document.body.appendChild(L);
+  L.innerHTML = `<div class="scrim"></div><div class="modal"><form class="box pwbox" id="kcf" autocomplete="off" novalidate>
+    <h3>🗝 دخول بمفتاح التشفير</h3>
+    <p>مفتاح التشفير بيفتح البيانات من غير الباسورد. تعمله مرة من Backup وتحتفظ بيه في مكان آمن.</p>
+    <div class="fld"><label for="kc_u">User</label><input class="inp ltr num" id="kc_u" value="${esc($("#lu") ? $("#lu").value : "238")}" inputmode="numeric"></div>
+    <div class="fld"><label for="kc_c">مفتاح التشفير</label><input class="inp ltr" id="kc_c" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false"></div>
+    <div class="err" id="kc_e"></div>
+    <div class="row"><button class="btn primary" type="submit" id="kc_ok">دخول</button><button class="btn" type="button" id="kc_x">رجوع</button></div></form></div>`;
+  $("#kc_x").onclick = () => L.remove();
+  $("#kcf").addEventListener("submit", async e => {
+    e.preventDefault(); const b = $("#kc_ok"); b.disabled = true; b.textContent = "لحظة…"; $("#kc_e").textContent = "";
+    try { await kcLogin($("#kc_u").value.trim(), $("#kc_c").value); L.remove(); }
+    catch(x){ $("#kc_e").textContent = (x && x.msg) || "حصلت مشكلة — جرّب تاني."; b.disabled = false; b.textContent = "دخول"; }
+  });
+  $("#kc_c").focus();
+}
+function kcCard(){
+  if (!isAdmin()) return "";
+  const k = userKgen(S.user);
+  return `<div class="card bkcard"><h3>🗝 مفتاح التشفير</h3>
+    <p class="muted">مفتاح من 25 حرف/رقم بيدخلك السيستم ويفتح البيانات لو نسيت الباسورد — من زرار «دخول بمفتاح التشفير» في شاشة الدخول. اطبعه أو احفظه في مكان آمن ومحدش يشوفه؛ أي حد معاه المفتاح ده يقدر يدخل بـ User ${esc(S.user)}.</p>
+    <p>${k ? `<b class="okc">عندك مفتاح ✓</b> — عمل مفتاح جديد بيلغي القديم.` : `<b class="warn">لسه ما عملتش مفتاح</b>`}</p>
+    <button class="btn primary" type="button" id="kc_make">${k ? "اعمل مفتاح جديد" : "اعمل مفتاح التشفير"}</button>
+    <div id="kc_show"></div>
+  </div>`;
+}
+function bindKcCard(){
+  const b = $("#kc_make"); if (!b) return;
+  b.onclick = () => confirmBox({title:"مفتاح تشفير جديد؟", text: userKgen(S.user) ? "المفتاح القديم هيبطل يشتغل." : "هيظهرلك مرة واحدة بس — احفظه.", ok:"اعمل المفتاح"}, async () => {
+    b.disabled = true;
+    try {
+      const code = await kcMake();
+      renderBackup();
+      const box = $("#kc_show"); if (!box) return;
+      box.innerHTML = `<p class="warn"><b>المفتاح بيظهر المرة دي بس:</b></p><p class="num ltr" style="font-size:17px;font-weight:800;letter-spacing:.03em;user-select:all;overflow-wrap:anywhere;direction:ltr;text-align:left;margin:4px 0">${esc(code)}</p>
+        <div class="bkbtns"><button class="btn" type="button" id="kc_copy">نسخ</button><button class="btn" type="button" id="kc_dl">تنزيل كملف</button></div>`;
+      $("#kc_copy").onclick = () => { try { navigator.clipboard.writeText(code); toast("اتنسخ ✓"); } catch { toast("انسخه بإيدك."); } };
+      $("#kc_dl").onclick = () => S.downloads.save({filename:`WDC-Treasury-encryption-key-${S.user}.txt`, data:te.encode(`WDC Treasury — مفتاح التشفير\nUser: ${S.user}\n${code}\n${new Date().toISOString().slice(0,10)}\n`)});
+    } catch(x){ toast((x && x.msg) || "مقدرتش أعمل المفتاح."); b.disabled = false; }
+  });
 }
 
 /* ---------- boot ---------- */
